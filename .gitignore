@@ -1,0 +1,28 @@
+
+# Credenciais e informações sensíveis
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+secrets.toml
+
+# Ambiente virtual Python
+venv/
+.venv/
+env/
+
+# Cache do Python
+__pycache__/
+*.py[cod]
+
+# Arquivos de testes e cache
+.pytest_cache/
+.coverage
+
+# Arquivos de editores de código
+.vscode/
+.idea/
+
+# Arquivos temporários do sistema operacional
+.DS_Store
+Thumbs.db
