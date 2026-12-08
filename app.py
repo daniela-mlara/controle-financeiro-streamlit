@@ -3,6 +3,15 @@ import psycopg2
 import pandas as pd
 import plotly.express as px
 from datetime import date
+from contextlib import closing
+from argon2 import PasswordHasher
+from argon2.exceptions import (
+    HashingError,
+    VerificationError,
+    InvalidHashError
+)
+
+ph = PasswordHasher()
 
 st.set_page_config(
     page_title="Controle Financeiro",
@@ -20,48 +29,71 @@ def conectar():
         sslmode="require"
     )
 
+
 def cadastrar_usuario(nome, email, senha):
-    conn = conectar()
-    cursor = conn.cursor()
+    nome = nome.strip()
+    email = email.strip()
+
+    if not nome or not email:
+        st.warning("Preencha todos os campos.")
+        return
+
+    if len(senha) < 15:
+        st.warning("A senha deve possuir pelo menos 15 caracteres.")
+        return
 
     try:
-        cursor.execute(
-            """
-            INSERT INTO usuarios (nome, email, senha)
-            VALUES (%s, %s, %s)
-            """,
-            (nome, email, senha)
-        )
-        conn.commit()
+        senha_hash = ph.hash(senha)
+
+        with closing(conectar()) as conn:
+            with conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        INSERT INTO usuarios (nome, email, senha)
+                        VALUES (%s, %s, %s)
+                        """,
+                        (nome, email, senha_hash)
+                    )
+
         st.success("Usuário cadastrado com sucesso!")
 
-    except Exception as e:
-        conn.rollback()
-        st.error(f"Erro ao cadastrar usuário: {e}")
+    except psycopg2.IntegrityError:
+        st.error("Não foi possível cadastrar o usuário. Verifique os dados informados.")
 
-    finally:
-        cursor.close()
-        conn.close()
+    except (psycopg2.Error, HashingError):
+        st.error("Não foi possível concluir o cadastro.")
+
 
 def autenticar(email, senha):
-    conn = conectar()
-    cursor = conn.cursor()
+    with closing(conectar()) as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, nome, senha
+                FROM usuarios
+                WHERE email = %s
+                """,
+                (email.strip(),)
+            )
 
-    cursor.execute(
-        """
-        SELECT id, nome
-        FROM usuarios
-        WHERE email = %s AND senha = %s
-        """,
-        (email, senha)
-    )
+            usuario = cursor.fetchone()
 
-    usuario = cursor.fetchone()
+    if usuario is None:
+        return None
 
-    cursor.close()
-    conn.close()
+    usuario_id, nome, senha_hash = usuario
 
-    return usuario
+    if not senha_hash or not senha_hash.startswith("$argon2id$"):
+        return None
+
+    try:
+        ph.verify(senha_hash, senha)
+        return usuario_id, nome
+
+    except (VerificationError, InvalidHashError):
+        return None
+
 
 def registrar_movimentacao(usuario_id, tipo, categoria, descricao, valor, data_movimentacao):
     conn = conectar()
@@ -100,6 +132,7 @@ def registrar_movimentacao(usuario_id, tipo, categoria, descricao, valor, data_m
     finally:
         cursor.close()
         conn.close()
+
 
 def buscar_movimentacoes(usuario_id):
     conn = conectar()
@@ -142,13 +175,26 @@ def tela_login():
     senha = st.text_input("Senha", type="password")
 
     if st.button("Entrar"):
-        usuario = autenticar(email, senha)
 
-        if usuario:
-            st.session_state.logado = True
-            st.session_state.usuario_id = usuario[0]
-            st.session_state.usuario_nome = usuario[1]
-            st.rerun()
+        if not email.strip() or not senha:
+            st.warning("Informe o e-mail e a senha.")
+            return
+
+        try:
+            usuario = autenticar(email, senha)
+
+            if usuario:
+                st.session_state.logado = True
+                st.session_state.usuario_id = usuario[0]
+                st.session_state.usuario_nome = usuario[1]
+
+                st.rerun()
+
+            else:
+                st.error("E-mail ou senha inválidos.")
+
+        except psycopg2.Error:
+            st.error("Não foi possível realizar o login. Tente novamente.")
 
 
 def tela_cadastro():
