@@ -174,6 +174,17 @@ def buscar_movimentacoes(usuario_id):
     return df
 
 
+# Inicialização do estado da sessão
+if "logado" not in st.session_state:
+    st.session_state.logado = False
+
+if "usuario_id" not in st.session_state:
+    st.session_state.usuario_id = None
+
+if "usuario_nome" not in st.session_state:
+    st.session_state.usuario_nome = None
+
+
 def tela_login():
     st.title("💰 Controle Financeiro Pessoal")
     st.subheader("Login")
