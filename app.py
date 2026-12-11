@@ -2,6 +2,7 @@ import streamlit as st
 import psycopg2
 import pandas as pd
 import plotly.express as px
+import logging
 from datetime import date
 from contextlib import closing
 from argon2 import PasswordHasher
@@ -12,6 +13,9 @@ from argon2.exceptions import (
 )
 
 ph = PasswordHasher()
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 st.set_page_config(
     page_title="Controle Financeiro",
@@ -95,48 +99,58 @@ def autenticar(email, senha):
         return None
 
 
-def registrar_movimentacao(usuario_id, tipo, categoria, descricao, valor, data_movimentacao):
-    conn = conectar()
-    cursor = conn.cursor()
-
+def registrar_movimentacao(
+    usuario_id, tipo, categoria, descricao,
+    valor, data_movimentacao
+):
     try:
-        cursor.execute(
-            """
-            INSERT INTO movimentacoes (
-                usuario_id,
-                tipo,
-                categoria,
-                descricao,
-                valor,
-                data_movimentacao
-            )
-            VALUES (%s, %s, %s, %s, %s, %s)
-            """,
-            (
-                usuario_id,
-                tipo,
-                categoria,
-                descricao,
-                valor,
-                data_movimentacao
-            )
-        )
+        with closing(conectar()) as conn:
+            with conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        INSERT INTO movimentacoes (
+                            usuario_id,
+                            tipo,
+                            categoria,
+                            descricao,
+                            valor,
+                            data_movimentacao
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            usuario_id,
+                            tipo,
+                            categoria,
+                            descricao,
+                            valor,
+                            data_movimentacao
+                        )
+                    )
 
-        conn.commit()
         st.success("Movimentação registrada com sucesso!")
 
-    except Exception as e:
-        conn.rollback()
-        st.error(f"Erro ao registrar movimentação: {e}")
+    except psycopg2.IntegrityError as e:
+        logger.warning(
+            "Violação de integridade ao registrar movimentação: %s",
+            type(e).__name__
+        )
+        st.error("Verifique os dados da movimentação.")
 
-    finally:
-        cursor.close()
-        conn.close()
+    except psycopg2.Error as e:
+        logger.error(
+            "Falha ao registrar movimentação: %s",
+            type(e).__name__
+        )
+        st.error(
+            "Não foi possível registrar a movimentação. "
+            "Tente novamente."
+        )
+
 
 
 def buscar_movimentacoes(usuario_id):
-    conn = conectar()
-
     query = """
         SELECT
             id,
@@ -150,21 +164,14 @@ def buscar_movimentacoes(usuario_id):
         ORDER BY data_movimentacao DESC
     """
 
-    df = pd.read_sql_query(query, conn, params=(usuario_id,))
-
-    conn.close()
+    with closing(conectar()) as conn:
+        df = pd.read_sql_query(
+            query,
+            conn,
+            params=(usuario_id,)
+        )
 
     return df
-
-
-if "logado" not in st.session_state:
-    st.session_state.logado = False
-
-if "usuario_id" not in st.session_state:
-    st.session_state.usuario_id = None
-
-if "usuario_nome" not in st.session_state:
-    st.session_state.usuario_nome = None
 
 
 def tela_login():
@@ -248,7 +255,22 @@ def tela_nova_movimentacao():
 def tela_dashboard():
     st.subheader("Dashboard financeiro")
 
-    df = buscar_movimentacoes(st.session_state.usuario_id)
+    try:
+        df = buscar_movimentacoes(
+            st.session_state.usuario_id
+        )
+
+    except (psycopg2.Error, pd.errors.DatabaseError) as e:
+        logger.error(
+            "Falha ao consultar movimentações: %s",
+            type(e).__name__
+        )
+        st.error(
+            "Não foi possível carregar os dados financeiros. "
+            "Tente novamente."
+        )
+        return
+
 
     if df.empty:
         st.info("Nenhuma movimentação cadastrada.")
