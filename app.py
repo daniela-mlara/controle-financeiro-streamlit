@@ -287,6 +287,94 @@ def tela_dashboard():
         st.info("Nenhuma movimentação cadastrada.")
         return
 
+    
+    # Filtros financeiros
+    df = df.copy()
+
+    df["data_movimentacao"] = pd.to_datetime(
+        df["data_movimentacao"]
+    ).dt.date
+
+    data_minima = df["data_movimentacao"].min()
+    data_maxima = df["data_movimentacao"].max()
+
+    usuario_id = st.session_state.usuario_id
+
+    with st.expander("Filtros financeiros", expanded=True):
+
+        col_inicio, col_fim = st.columns(2)
+
+        with col_inicio:
+            data_inicio = st.date_input(
+                "Data inicial",
+                value=data_minima,
+                key=f"filtro_inicio_{usuario_id}"
+            )
+
+        with col_fim:
+            data_fim = st.date_input(
+                "Data final",
+                value=data_maxima,
+                key=f"filtro_fim_{usuario_id}"
+            )
+
+        col_tipo, col_categoria = st.columns(2)
+
+        with col_tipo:
+            tipo_filtro = st.selectbox(
+                "Tipo de movimentação",
+                ["Todos", "Entradas", "Saídas"],
+                key=f"filtro_tipo_{usuario_id}"
+            )
+
+        with col_categoria:
+            categorias_disponiveis = sorted(
+                df["categoria"].unique().tolist()
+            )
+
+            categorias_filtro = st.multiselect(
+                "Categorias",
+                options=categorias_disponiveis,
+                key=f"filtro_categorias_{usuario_id}",
+                placeholder="Todas as categorias"
+            )
+
+    if data_inicio > data_fim:
+        st.warning(
+            "A data inicial não pode ser posterior "
+            "à data final."
+        )
+        return
+
+    df = df[
+        (df["data_movimentacao"] >= data_inicio)
+        & (df["data_movimentacao"] <= data_fim)
+    ]
+
+    if tipo_filtro == "Entradas":
+        df = df[df["tipo"] == "entrada"]
+
+    elif tipo_filtro == "Saídas":
+        df = df[df["tipo"] == "saida"]
+
+    if categorias_filtro:
+        df = df[
+            df["categoria"].isin(categorias_filtro)
+        ]
+
+    if df.empty:
+        st.info(
+            "Nenhuma movimentação encontrada "
+            "para os filtros selecionados."
+        )
+        return
+
+    st.caption(
+        f"{len(df)} movimentação(ões) encontrada(s). "
+        "Os indicadores e gráficos consideram "
+        "os filtros selecionados."
+    )
+    
     total_entradas = df[df["tipo"] == "entrada"]["valor"].sum()
     total_saidas = df[df["tipo"] == "saida"]["valor"].sum()
     saldo = total_entradas - total_saidas
