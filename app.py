@@ -506,18 +506,146 @@ def tela_editar_movimentacao():
             )
 
 
+
+def excluir_movimentacao(movimentacao_id, usuario_id):
+    try:
+        with closing(conectar()) as conn:
+            with conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        DELETE FROM movimentacoes
+                        WHERE id = %s
+                          AND usuario_id = %s
+                        """,
+                        (movimentacao_id, usuario_id)
+                    )
+
+                    registros = cursor.rowcount
+
+        if registros == 1:
+            return True
+
+        st.warning("Movimentação não encontrada.")
+        return False
+
+    except psycopg2.Error as e:
+        logger.error(
+            "Falha ao excluir movimentação: %s",
+            type(e).__name__
+        )
+
+        st.error("Não foi possível excluir a movimentação.")
+        return False
+
+
+def tela_excluir_movimentacao():
+    st.subheader("Excluir movimentação")
+
+    usuario_id = st.session_state.usuario_id
+
+    if usuario_id is None:
+        st.error("Sessão inválida.")
+        return
+
+    chave_mensagem = f"exclusao_sucesso_{usuario_id}"
+
+    if st.session_state.pop(chave_mensagem, False):
+        st.success("Movimentação excluída com sucesso!")
+
+    try:
+        df = buscar_movimentacoes(usuario_id)
+
+    except (psycopg2.Error, pd.errors.DatabaseError) as e:
+        logger.error(
+            "Falha ao consultar movimentações: %s",
+            type(e).__name__
+        )
+
+        st.error("Não foi possível carregar as movimentações.")
+        return
+
+    if df.empty:
+        st.info("Nenhuma movimentação disponível para exclusão.")
+        return
+
+    opcoes = {
+        int(linha["id"]): (
+            f'#{linha["id"]} - {linha["categoria"]} - '
+            f'R$ {linha["valor"]:.2f} - '
+            f'{linha["data_movimentacao"]}'
+        )
+        for _, linha in df.iterrows()
+    }
+
+    movimentacao_id = st.selectbox(
+        "Selecione a movimentação",
+        options=list(opcoes.keys()),
+        format_func=lambda item: opcoes[item],
+        key=f"selecionar_exclusao_{usuario_id}"
+    )
+
+    registro = df.loc[
+        df["id"] == movimentacao_id
+    ].iloc[0]
+
+    st.markdown("### Dados da movimentação")
+
+    st.write("Tipo:", registro["tipo"])
+    st.write("Categoria:", registro["categoria"])
+    st.write(
+        "Descrição:",
+        "" if pd.isna(registro["descricao"])
+        else registro["descricao"]
+    )
+    st.write("Valor:", f'R$ {registro["valor"]:.2f}')
+    st.write("Data:", registro["data_movimentacao"])
+
+    st.warning(
+        "A exclusão é definitiva e não poderá ser desfeita."
+    )
+
+    with st.form(
+        key=f"excluir_{usuario_id}_{movimentacao_id}"
+    ):
+        confirmar = st.checkbox(
+            "Confirmo que desejo excluir esta movimentação."
+        )
+
+        excluir = st.form_submit_button(
+            "Excluir movimentação",
+            type="primary"
+        )
+
+        if excluir:
+            if not confirmar:
+                st.warning("Confirme a exclusão para continuar.")
+
+            elif excluir_movimentacao(
+                movimentacao_id,
+                usuario_id
+            ):
+                st.session_state[chave_mensagem] = True
+                st.rerun()
+
+
+
 def app_principal():
     st.sidebar.title("Menu")
-    st.sidebar.write(f"Usuário: {st.session_state.usuario_nome}")
+
+    st.sidebar.write(
+        f"Usuário: {st.session_state.usuario_nome}"
+    )
 
     menu = st.sidebar.radio(
-    "Navegação",
-    [
-        "Dashboard",
-        "Nova movimentação",
-        "Editar movimentação"
-    ]
-)
+        "Navegação",
+        [
+            "Dashboard",
+            "Nova movimentação",
+            "Editar movimentação",
+            "Excluir movimentação"
+        ]
+    )
 
     if st.sidebar.button("Sair"):
         st.session_state.logado = False
@@ -533,6 +661,9 @@ def app_principal():
 
     elif menu == "Editar movimentação":
         tela_editar_movimentacao()
+
+    elif menu == "Excluir movimentação":
+        tela_excluir_movimentacao()
 
 
 if not st.session_state.logado:
